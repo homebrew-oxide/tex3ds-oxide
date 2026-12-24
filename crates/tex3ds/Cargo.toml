@@ -6,5 +6,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+libcxx-sort = { path = "../libcxx-sort" }
+magick-image = { path = "../magick-image" }
+rg-etc1 = { path = "../rg-etc1" }
+
 [lints]
 workspace = true
