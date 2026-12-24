@@ -7,3 +7,17 @@ Copyright (c) 2019-2021 piepie62 (mkbcfnt)
 
 This is an altered version and not the original software. The upstream
 license and copyright notices apply and are kept in LICENSE.
+
+The repository also has Rust versions of parts of other software. Each one is
+in its own crate with its own license:
+
+crates/rg-etc1: rg_etc1 1.04, Copyright (c) 2012 Rich Geldreich, Zlib license
+https://github.com/richgel999/rg-etc1
+
+crates/magick-image: parts of ImageMagick 7.0.11-8, Copyright (c) 1999
+ImageMagick Studio LLC, ImageMagick license
+https://github.com/ImageMagick/ImageMagick
+
+crates/libcxx-sort: the sort of libc++ before LLVM 14, part of the LLVM
+Project, Apache License 2.0 with LLVM Exceptions
+https://github.com/llvm/llvm-project
