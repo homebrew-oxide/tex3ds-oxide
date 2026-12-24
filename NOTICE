@@ -18,6 +18,10 @@ crates/magick-image: parts of ImageMagick 7.0.11-8, Copyright (c) 1999
 ImageMagick Studio LLC, ImageMagick license
 https://github.com/ImageMagick/ImageMagick
 
+crates/ft-smooth: the smooth rasterizer of FreeType 2.10.4, Copyright (C)
+1996-2020 David Turner, Robert Wilhelm, and Werner Lemberg, FreeType License
+https://gitlab.freedesktop.org/freetype/freetype
+
 crates/libcxx-sort: the sort of libc++ before LLVM 14, part of the LLVM
 Project, Apache License 2.0 with LLVM Exceptions
 https://github.com/llvm/llvm-project

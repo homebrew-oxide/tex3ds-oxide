@@ -1,0 +1,10 @@
+[package]
+name = "ft-smooth"
+description = "Smooth glyph rasterizer, a Rust version of the one in FreeType"
+version.workspace = true
+edition.workspace = true
+license = "FTL"
+repository.workspace = true
+
+[lints]
+workspace = true
