@@ -9,6 +9,7 @@
 
 use ft_smooth::{Kind, Outline, Point};
 use skrifa::font::charmap::{Encoding, EncodingKind};
+use skrifa::font::glyph::bitmap::{Pixels, Strike};
 use skrifa::raw::tables::os2::SelectionFlags;
 use skrifa::raw::{FontRef, TableProvider};
 use skrifa::{DrawMemory, Font, GlyphId, HintOptions, OutlineSource, PathSink, ScalerFont, Tag};
@@ -83,6 +84,8 @@ pub struct Glyph {
 /// A font at a size.
 pub struct Face {
     scaler: ScalerFont,
+    /// The index of the bitmaps for exactly this size.
+    strike: Option<u32>,
     encoding: Encoding,
     /// Pixels per font unit in 1/65536, with pixels in 1/64.
     scale: i64,
@@ -102,12 +105,20 @@ impl Face {
     /// Opens the first font of a file.
     pub fn new(mut data: Vec<u8>, points: f64) -> Result<Self, Error> {
         raise_function_limit(&mut data);
+        adapt_bitmap_tables(&mut data);
         let is_drawable = FontRef::from_index(&data, 0).is_ok_and(|font| has_outlines(&font));
         let font = Font::new(data, 0).ok_or(Error::Format)?;
         let encoding = unicode_encoding(&font).ok_or(Error::NoCharacters)?;
 
         let points = ((points * 64.0) as i64).max(64);
-        let size = points.saturating_mul(RESOLUTION).saturating_add(36) / 72;
+        let mut size = points.saturating_mul(RESOLUTION).saturating_add(36) / 72;
+        let pixels = round(size);
+        let fits =
+            |strike: Strike| [strike.ppem_x(), strike.ppem_y()].map(i64::from) == [pixels; 2];
+        let strike = font.bitmap_strikes().iter().position(fits);
+        if strike.is_some() {
+            size = pixels << 6;
+        }
         if size >> 6 > i64::from(u16::MAX) || !is_drawable {
             return Err(Error::Size);
         }
@@ -136,6 +147,7 @@ impl Face {
         let hinting = HintOptions::auto_fallback().with_classic_cleartype(true);
         Ok(Self {
             scaler: ScalerFont::hinted(font, size as f32 / 64.0, hinting),
+            strike: strike.map(|index| index as u32),
             encoding,
             scale,
             metrics,
@@ -158,19 +170,18 @@ impl Face {
     }
 
     pub fn draw(&self, glyph: GlyphId) -> Result<Glyph, Error> {
+        if let Some(bitmap) = self.bitmap(glyph) {
+            return Ok(bitmap);
+        }
         let mut pen = Pen::default();
         let missing = || Error::Outline("the glyph has no outline".to_owned());
         let outline = self.scaler.outline(glyph).ok_or_else(missing)?;
         let drawn = outline
             .draw(DrawMemory::Scratch, &mut pen)
             .map_err(|error| Error::Outline(error.to_string()))?;
-        let table_advance = || {
-            let advance = self.scaler.font().glyph_metrics().h_advance_exact(glyph);
-            round(multiply(advance.round().to_i32().into(), self.scale)) as i32
-        };
         let advance = match drawn.h_advance {
             Some(advance) if outline.source() == OutlineSource::Glyf => advance as i32,
-            _ => table_advance(),
+            _ => round(self.table_advance(glyph)) as i32,
         };
         let outline = pen.finish();
         let bounds = outline.bounds();
@@ -186,27 +197,93 @@ impl Face {
             pixels: outline.render(),
         })
     }
+
+    /// The advance in 1/64 pixels.
+    fn table_advance(&self, glyph: GlyphId) -> i64 {
+        let advance = self.scaler.font().glyph_metrics().h_advance_exact(glyph);
+        multiply(advance.round().to_i32().into(), self.scale)
+    }
+
+    /// The glyph from the bitmaps for this size.
+    fn bitmap(&self, glyph: GlyphId) -> Option<Glyph> {
+        let strikes = self.scaler.font().bitmap_strikes();
+        let bitmap = strikes.get(self.strike?)?.get(glyph)?;
+        let Pixels::Mask(mask) = bitmap.pixels() else {
+            return None;
+        };
+        let advance = match bitmap.h_advance()? {
+            0 => (self.table_advance(glyph) >> 6) as i32,
+            advance => advance as i32,
+        };
+        Some(Glyph {
+            left: bitmap.inner_x_bearing(),
+            top: bitmap.inner_y_bearing(),
+            advance,
+            width: bitmap.width() as usize,
+            height: bitmap.height() as usize,
+            pixels: mask.pixels().collect(),
+        })
+    }
+}
+
+fn number<const N: usize>(data: &[u8], offset: usize) -> Option<usize> {
+    let bytes = data.get(offset..)?.first_chunk::<N>()?;
+    Some(
+        bytes
+            .iter()
+            .fold(0, |value, &byte| value << 8 | usize::from(byte)),
+    )
+}
+
+/// The offset of a table's entry in the directory of the first font.
+fn find_entry(data: &[u8], tag: &[u8; 4]) -> Option<usize> {
+    let directory = if data.starts_with(b"ttcf") {
+        number::<4>(data, 12)?
+    } else {
+        0
+    };
+    let count = number::<2>(data, directory + 4)?;
+    let mut entries = (0..count).map(|i| directory + 12 + 16 * i);
+    entries.find(|&entry| data.get(entry..entry + 4) == Some(tag))
 }
 
 /// Some fonts define more functions than they announce. FreeType has room for
 /// at least 64 in every font.
 fn raise_function_limit(data: &mut [u8]) {
-    const LIMIT: std::ops::Range<usize> = 20..22;
-    let Ok(font) = FontRef::from_index(data, 0) else {
+    const LIMIT: usize = 20;
+    let Some(entry) = find_entry(data, b"maxp") else {
         return;
     };
-    let records = font.table_directory().table_records();
-    let Some(record) = records.iter().find(|record| record.tag() == *b"maxp") else {
-        return;
-    };
-    let (start, len) = (record.offset() as usize, record.length() as usize);
-    let table = data.get_mut(start..).unwrap_or_default();
-    if len >= LIMIT.end
-        && let Some(limit) = table.get_mut(LIMIT)
-        && u16::from_be_bytes([limit[0], limit[1]]) < 64
+    let (start, len) = (number::<4>(data, entry + 8), number::<4>(data, entry + 12));
+    if let (Some(start), Some(LIMIT..)) = (start, len.map(|len| len.saturating_sub(2)))
+        && number::<2>(data, start + LIMIT).is_some_and(|limit| limit < 64)
     {
-        limit.copy_from_slice(&64_u16.to_be_bytes());
+        data[start + LIMIT..][..2].copy_from_slice(&64_u16.to_be_bytes());
     }
+}
+
+/// Fonts from Apple have the tables for bitmaps under other names, and the
+/// index lacks the end of the last bitmap.
+fn adapt_bitmap_tables(data: &mut Vec<u8>) {
+    if find_entry(data, b"EBLC").is_some() {
+        return;
+    }
+    let (Some(index), Some(bitmaps)) = (find_entry(data, b"bloc"), find_entry(data, b"bdat"))
+    else {
+        return;
+    };
+    let table = number::<4>(data, index + 8)
+        .zip(number::<4>(data, index + 12))
+        .and_then(|(start, len)| data.get(start..)?.get(..len));
+    let Some(mut table) = table.map(<[u8]>::to_vec) else {
+        return;
+    };
+    table.extend([0; 4]);
+    let place = [data.len() as u32, table.len() as u32].map(u32::to_be_bytes);
+    data.extend(table);
+    data[index..index + 4].copy_from_slice(b"EBLC");
+    data[index + 8..index + 16].copy_from_slice(place.as_flattened());
+    data[bitmaps..bitmaps + 4].copy_from_slice(b"EBDT");
 }
 
 /// Fonts with colored pictures can have outlines too, but only as placeholders.

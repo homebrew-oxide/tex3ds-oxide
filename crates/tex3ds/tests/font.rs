@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 use tex3ds::bcfnt::{self, Filter, Font};
-use tex3ds::face::{Error, Face};
+use tex3ds::face::{Error, Face, Glyph};
 
 /// Points in font units, and whether they are on the curve.
 type Contour = Vec<(i16, i16, bool)>;
@@ -86,9 +86,11 @@ fn longs(values: &[usize]) -> Vec<u8> {
 /// A character, its advance and its shape.
 type Character = (u16, i16, Vec<Contour>);
 
-/// A TrueType font. The characters have to ascend. The program is empty or
-/// defines functions, for which the font reserves no room.
-fn truetype(ascender: i16, descender: i16, program: &[u8], characters: &[Character]) -> Vec<u8> {
+type Table = (&'static [u8; 4], Vec<u8>);
+
+/// The tables of a TrueType font. The characters have to ascend. The program
+/// is empty or defines functions, for which the font reserves no room.
+fn tables(ascender: i16, descender: i16, program: &[u8], characters: &[Character]) -> Vec<Table> {
     let missing = (0, 500, vec![rectangle(50, 0, 450, 700)]);
     let glyphs: Vec<_> = std::iter::once(&missing).chain(characters).collect();
     let count = glyphs.len() as i16;
@@ -127,7 +129,7 @@ fn truetype(ascender: i16, descender: i16, program: &[u8], characters: &[Charact
     let mut maxp = longs(&[0x10000]);
     maxp.extend(words(&[count, 100, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]));
 
-    let tables = [
+    vec![
         (b"cmap", words(&cmap)),
         (b"fpgm", program.to_vec()),
         (b"glyf", glyf),
@@ -136,7 +138,10 @@ fn truetype(ascender: i16, descender: i16, program: &[u8], characters: &[Charact
         (b"hmtx", words(&hmtx)),
         (b"loca", longs(&loca)),
         (b"maxp", maxp),
-    ];
+    ]
+}
+
+fn assemble(tables: &[Table]) -> Vec<u8> {
     let tables = tables.iter().filter(|(_, data)| !data.is_empty());
     let count = tables.clone().count();
     let mut font = longs(&[0x10000]);
@@ -152,6 +157,10 @@ fn truetype(ascender: i16, descender: i16, program: &[u8], characters: &[Charact
         font.resize(font.len().next_multiple_of(4), 0);
     }
     font
+}
+
+fn truetype(ascender: i16, descender: i16, program: &[u8], characters: &[Character]) -> Vec<u8> {
+    assemble(&tables(ascender, descender, program, characters))
 }
 
 fn characters() -> Vec<Character> {
@@ -364,6 +373,50 @@ fn sizes_have_limits() {
     let codes = only(&[0x20, 0x41, 0x61]);
     assert_eq!(font.add_face(&face, &codes), Ok(vec![skipped]));
     assert_eq!(font.len(), 2);
+}
+
+/// The original reads such bitmaps as if they had a byte for every pixel.
+#[test]
+fn draws_embedded_bitmaps() {
+    let mut index = longs(&[0x20000, 1, 56, 24, 1, 0]);
+    index.extend([0; 24]);
+    index.extend([0, 1, 0, 2, 16, 16, 1, 1]);
+    // Only the first of two glyphs has a bitmap. The end of the last one is
+    // missing, as in fonts from Apple.
+    index.extend(words(&[1, 2, 0, 8, 3, 6]));
+    index.extend(longs(&[4]));
+    index.extend(words(&[0, 10]));
+    let bitmap = [2, 3, 1, 9, 0, 0, 0, 0, 0b1010_0000, 0b0100_0000];
+    let bitmaps = [longs(&[0x20000]), bitmap.to_vec()].concat();
+
+    let square = |code| (code, 500, vec![rectangle(0, 0, 500, 500)]);
+    let mut tables = tables(820, -260, &[], &[square(0x41), square(0x42)]);
+    tables.push((b"bdat", bitmaps));
+    tables.push((b"bloc", index));
+    let data = assemble(&tables);
+
+    let draw = |points| {
+        let face = Face::new(data.clone(), points).unwrap();
+        let glyphs = face
+            .characters()
+            .map(|(_, glyph)| face.draw(glyph).unwrap());
+        (face.metrics().line_height, glyphs.collect::<Vec<_>>())
+    };
+    // 11.8 points are 15.73 pixels, for which the font has bitmaps with 16.
+    let (line_height, glyphs) = draw(11.8);
+    assert_eq!(line_height, 19);
+    let bitmap = Glyph {
+        left: 1,
+        top: 9,
+        advance: 8,
+        width: 3,
+        height: 2,
+        pixels: vec![255, 0, 255, 0, 255, 0],
+    };
+    assert_eq!(glyphs[0], bitmap);
+    assert_eq!((glyphs[1].width, glyphs[1].height), (8, 8));
+    let (_, glyphs) = draw(13.0);
+    assert_eq!((glyphs[0].width, glyphs[0].height), (9, 9));
 }
 
 /// Such fonts have outlines only as placeholders, or none at all.
