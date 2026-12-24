@@ -1,0 +1,10 @@
+[package]
+name = "libcxx-sort"
+description = "The unstable sort of older versions of libc++, with the same order of equal elements"
+version.workspace = true
+edition.workspace = true
+license = "Apache-2.0 WITH LLVM-exception"
+repository.workspace = true
+
+[lints]
+workspace = true
