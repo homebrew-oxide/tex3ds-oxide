@@ -1,0 +1,10 @@
+[package]
+name = "rg-etc1"
+description = "ETC1 block packer, a Rust version of rg_etc1"
+version.workspace = true
+edition.workspace = true
+license = "Zlib"
+repository.workspace = true
+
+[lints]
+workspace = true
