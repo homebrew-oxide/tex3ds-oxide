@@ -1,0 +1,14 @@
+[package]
+name = "magick-image"
+description = "Image reading, trimming and resizing with the results of ImageMagick 7"
+version.workspace = true
+edition.workspace = true
+license = "ImageMagick"
+repository.workspace = true
+
+[dependencies]
+png = "0.18.1"
+zune-jpeg = { version = "0.5.17", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
