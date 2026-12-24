@@ -8,8 +8,10 @@
 #![forbid(unsafe_code)]
 
 pub mod atlas;
+pub mod bcfnt;
 pub mod compress;
 pub mod encode;
+pub mod face;
 pub mod getopt;
 mod huffman;
 pub mod texture;

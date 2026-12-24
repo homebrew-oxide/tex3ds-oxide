@@ -7,9 +7,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ft-smooth = { path = "../ft-smooth" }
 libcxx-sort = { path = "../libcxx-sort" }
 magick-image = { path = "../magick-image" }
 rg-etc1 = { path = "../rg-etc1" }
+skrifa = { version = "0.49.0", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
