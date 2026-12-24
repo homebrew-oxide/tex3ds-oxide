@@ -1,0 +1,9 @@
+  Options:
+    -h, --help                   Show this help message
+    -o, --output <output>        Output file
+    -s, --size <size>            Set font size in points
+    -b, --blacklist <file>       Excludes the whitespace-separated list of codepoints
+    -w, --whitelist <file>       Includes only the whitespace-separated list of codepoints
+    -v, --version                Show version and copyright information
+    <inputN>                     Input file(s). Lower numbers get priority
+
